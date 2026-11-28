@@ -265,6 +265,33 @@
 
                     <v-divider class="my-8" style="opacity: 0.1;" />
 
+                    <div class="d-flex align-center justify-space-between" style="gap: 16px;">
+                      <div class="d-flex align-center">
+                        <v-icon color="primary" class="mr-3" size="24">mdi-image-multiple-outline</v-icon>
+                        <div>
+                          <h3 class="font-weight-bold" style="color: var(--sidebar-text); font-size: 1.1rem; line-height: 1.2;">Papel de parede</h3>
+                          <div class="text-caption" style="color: var(--sidebar-text-secondary);">Exibido nas telas de projeção quando nenhuma apresentação estiver ativa. Cadastre imagens para cultos e eventos e escolha a padrão.</div>
+                        </div>
+                      </div>
+                      <v-switch v-model="projection_wallpaper_enabled" color="primary" inset hide-details aria-label="Ativar papel de parede" />
+                    </div>
+                    <v-expand-transition>
+                      <div v-if="projection_wallpaper_enabled" class="mt-4 pa-4 rounded-xl" style="background: var(--main-bg); border: 1px solid var(--border-color);">
+                        <div v-if="projection_wallpapers.length" class="d-flex flex-column ga-2 mb-4">
+                          <div v-for="item in projection_wallpapers" :key="item.id" class="d-flex align-center pa-2 rounded-lg" :style="projection_wallpaper_active === item.id ? 'border: 1px solid var(--accent-blue); background: var(--accent-soft);' : 'border: 1px solid var(--border-color);'" style="gap: 12px;">
+                            <img :src="$localFile.toLocalAppUrl(item.path)" :alt="item.name" style="width: 72px; height: 42px; object-fit: cover; border-radius: 6px; background: #000;" />
+                            <v-text-field :model-value="item.name" label="Culto ou evento" density="compact" variant="outlined" hide-details class="flex-grow-1" @update:model-value="renameProjectionWallpaper(item.id, $event)" />
+                            <v-btn size="small" :variant="projection_wallpaper_active === item.id ? 'flat' : 'tonal'" color="primary" @click="projection_wallpaper_active = item.id">{{ projection_wallpaper_active === item.id ? 'Padrão' : 'Usar' }}</v-btn>
+                            <v-btn icon="mdi-delete-outline" size="small" variant="text" color="error" aria-label="Remover papel de parede" @click="removeProjectionWallpaper(item.id)" />
+                          </div>
+                        </div>
+                        <div v-else class="text-body-2 mb-3" style="color: var(--sidebar-text-secondary);">Nenhuma imagem selecionada.</div>
+                        <v-btn color="primary" variant="tonal" prepend-icon="mdi-image-plus" class="text-none" @click="selectProjectionWallpaper">Adicionar imagem de culto ou evento</v-btn>
+                      </div>
+                    </v-expand-transition>
+
+                    <v-divider class="my-8" style="opacity: 0.1;" />
+
                     <div>
                       <div class="d-flex align-center justify-space-between">
                         <div class="d-flex align-center mr-4">
@@ -815,6 +842,7 @@ O monitor virtual aceita conexões em todas as interfaces de rede do computador,
                         class="font-weight-medium"
                       />
                     </div>
+
                   </v-card-text>
                 </v-card>
                 </CollapsiblePanel>
@@ -2246,6 +2274,9 @@ export default {
     performance_restart_loading: false,
     performance_restart_error: "",
     fullscreen_mode: false,
+    projection_wallpaper_enabled: false,
+    projection_wallpapers: [],
+    projection_wallpaper_active: null,
     
     fade_effect: false,
     bg_color: "#000000",
@@ -2441,6 +2472,12 @@ export default {
     },
   },
   watch: {
+    projection_wallpaper_enabled(val) { this.$userdata.set("modules.config.projection_wallpaper_enabled", val); },
+    projection_wallpapers: {
+      deep: true,
+      handler(val) { this.$userdata.set("modules.config.projection_wallpapers", val); },
+    },
+    projection_wallpaper_active(val) { this.$userdata.set("modules.config.projection_wallpaper_active", val); },
     language(val) {
       if (!val) return;
       if (pwa.libraryBundled && val !== "pt") { this.language = "pt"; return; }
@@ -2627,6 +2664,10 @@ export default {
     },
   },
   async mounted() {
+    this.projection_wallpaper_enabled = this.$userdata.get("modules.config.projection_wallpaper_enabled") === true;
+    const savedWallpapers = this.$userdata.get("modules.config.projection_wallpapers");
+    this.projection_wallpapers = Array.isArray(savedWallpapers) ? savedWallpapers : [];
+    this.projection_wallpaper_active = this.$userdata.get("modules.config.projection_wallpaper_active") || this.projection_wallpapers[0]?.id || null;
     if(this.$userdata.get("language")){
       this.language = this.$userdata.get("language");
     }
@@ -2732,6 +2773,29 @@ export default {
     this.loadAutomationConfig();
   },
   methods: {
+    async selectProjectionWallpaper() {
+      const result = await window.electronAPI?.openFileDialog?.({
+        title: "Selecionar papel de parede",
+        multiple: true,
+        filters: [{ name: "Imagens", extensions: ["jpg", "jpeg", "png", "webp", "bmp", "gif"] }],
+      });
+      if (!result) return;
+      const paths = Array.isArray(result) ? result : [result];
+      const additions = paths.map(filePath => ({
+        id: `wallpaper-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: filePath.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") || "Novo evento",
+        path: filePath,
+      }));
+      this.projection_wallpapers = [...this.projection_wallpapers, ...additions];
+      if (!this.projection_wallpaper_active && additions.length) this.projection_wallpaper_active = additions[0].id;
+    },
+    renameProjectionWallpaper(id, name) {
+      this.projection_wallpapers = this.projection_wallpapers.map(item => item.id === id ? { ...item, name: name || "" } : item);
+    },
+    removeProjectionWallpaper(id) {
+      this.projection_wallpapers = this.projection_wallpapers.filter(item => item.id !== id);
+      if (this.projection_wallpaper_active === id) this.projection_wallpaper_active = this.projection_wallpapers[0]?.id || null;
+    },
     t(text) {
       return this.$t(`modules.${this.module_id}.${text}`);
     },

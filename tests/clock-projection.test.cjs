@@ -66,6 +66,42 @@ test('clock keeps its window and monitor through music projection and exit', asy
   assert.equal(state.popups.length, 0);
 });
 
+test('ending a projection keeps its window open for the selected wallpaper', async () => {
+  const { popup, state } = runtime();
+  state['user_data.modules.config.projection_wallpaper_enabled'] = true;
+  state['user_data.modules.config.projection_wallpapers'] = [{ id: 'sabbath', path: 'wallpaper.jpg' }];
+  state['user_data.modules.config.projection_wallpaper_active'] = 'sabbath';
+  await popup.syncMonitors([2], 'presentation', true);
+  const projection = state.popups[0];
+
+  await popup.exit();
+
+  assert.equal(projection.closed, false);
+  assert.equal(state.popup_module, '');
+  assert.equal(state.popups[0], projection);
+});
+
+test('closing a module-specific projection returns the window to wallpaper mode', async () => {
+  const { popup, state, appdata } = runtime();
+  state['user_data.modules.config.projection_wallpaper_enabled'] = true;
+  state['user_data.modules.config.projection_wallpapers'] = [{ id: 'sabbath', path: 'wallpaper.jpg' }];
+  state['user_data.modules.config.projection_wallpaper_active'] = 'sabbath';
+  await popup.syncMonitors([2], 'bible', true);
+  const projection = state.popups[0];
+
+  popup.closeProjection('bible');
+
+  assert.equal(projection.closed, false);
+  assert.equal(state.popup_module, '');
+  const page = loadTs('src/views/Popup.vue', {
+    vue: {}, '@/components/PulpitMessageOverlay.vue': {},
+  }, { window: {} }).default;
+  const userdata = { get(key) { return state[`user_data.${key}`]; } };
+  assert.equal(page.computed.module.call({
+    $route: { query: { module: 'bible' } }, $appdata: appdata, $userdata: userdata,
+  }), 'wallpaper');
+});
+
 test('enabling clock during a song preserves return output and toggles independently', async () => {
   const { popup, state } = runtime();
   await popup.syncMonitors([2, 3], 'bible', true);

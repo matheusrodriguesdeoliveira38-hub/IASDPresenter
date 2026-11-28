@@ -232,7 +232,6 @@ export default {
       this.sendYouTubeCommand("addEventListener", ["onApiChange"]);
       this.sendYouTubeCommand("unloadModule", ["captions"]);
       this.sendYouTubeCommand("mute");
-      this.sendYouTubeCommand("seekTo", [this.getSynchronizedTargetTime(), true]);
       this.sendYouTubeCommand(this.isPaused || this.isBuffering ? "pauseVideo" : "playVideo");
     },
     sendYouTubeCommand(func, args = []) {
@@ -260,8 +259,10 @@ export default {
         this.initializeYouTubePlayer();
       }
       if (payload?.event === "infoDelivery" && typeof payload.info?.currentTime === "number") {
+        const hasFirstSample = this.youtubeSampleAt === 0;
         this.popupYouTubeCurrentTime = payload.info.currentTime;
         this.youtubeSampleAt = Date.now();
+        if (hasFirstSample) this.syncPlaybackPosition(true);
       }
     },
     onCanPlay() {
@@ -295,7 +296,7 @@ export default {
         const now = Date.now();
         // A follower loads independently. Repeated seeks before its first time
         // sample (or while buffering) can keep YouTube from rendering a frame.
-        if (force || (!this.isBuffering && this.youtubeSampleAt > 0
+        if ((force && this.youtubeSampleAt > 0) || (!this.isBuffering && this.youtubeSampleAt > 0
           && Math.abs(drift) > 1.5 && now - this.lastYouTubeSyncAt > 2000)) {
           this.lastYouTubeSyncAt = now;
           this.sendYouTubeCommand("seekTo", [target, true]);

@@ -9,6 +9,13 @@ const helper: Record<string, any> = {
   webOutputRole: "web_output",
   clockRole: "clock",
 
+  hasProjectionWallpaper() {
+    if ($appdata.get("user_data.modules.config.projection_wallpaper_enabled") !== true) return false;
+    const wallpapers = $appdata.get("user_data.modules.config.projection_wallpapers") || [];
+    const activeId = $appdata.get("user_data.modules.config.projection_wallpaper_active");
+    return wallpapers.some(item => item.id === activeId && typeof item.path === "string" && item.path.length > 0);
+  },
+
   managedWindow(nativeWindow, metadata) {
     let closed = false;
     return markRaw({
@@ -144,20 +151,26 @@ const helper: Record<string, any> = {
   },
   async exit() {
     const popups = $appdata.get("popups") || [];
+    const keepWallpaper = this.hasProjectionWallpaper();
     popups.forEach(popup => {
-      if (popup && !popup.closed && popup.popupRole !== this.clockRole) {
+      const role = popup?.popupRole || this.projectionRole;
+      if (popup && !popup.closed && role !== this.clockRole && !(keepWallpaper && role === this.projectionRole)) {
         popup.close();
       }
     });
     $appdata.set("popup_module", "");
-    const remaining = popups.filter(p => p && !p.closed && p.popupRole === this.clockRole);
+    const remaining = popups.filter(p => p && !p.closed && (
+      p.popupRole === this.clockRole || (keepWallpaper && (p.popupRole || this.projectionRole) === this.projectionRole)
+    ));
     $appdata.set("popups", remaining);
     $appdata.set("popup", remaining[0] || null);
   },
   closeProjection(moduleName) {
     let popups = $appdata.get("popups") || [];
+    const keepWallpaper = this.hasProjectionWallpaper();
     popups.forEach(popup => {
       const role = popup?.popupRole || this.projectionRole;
+      if (keepWallpaper && role === this.projectionRole && popup.popupModule === moduleName) return;
       if (popup && !popup.closed && (
         (role === this.projectionRole && popup.popupModule === moduleName)
         || (role === this.returnRole && $appdata.get("return_monitor_module") === moduleName)
@@ -170,7 +183,7 @@ const helper: Record<string, any> = {
     $appdata.set("popup", popups[0] || null);
 
     const sameModuleStillOpen = popups.some(popup => popup.popupModule === moduleName);
-    if (!sameModuleStillOpen && $appdata.get("popup_module") === moduleName) {
+    if ((!sameModuleStillOpen || keepWallpaper) && $appdata.get("popup_module") === moduleName) {
       $appdata.set("popup_module", "");
     }
   },

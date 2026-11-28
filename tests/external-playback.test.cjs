@@ -93,13 +93,17 @@ test('YouTube miniplayer messages cannot overwrite the operator clock', () => {
   assert.equal(context.currentTime, 13);
 });
 
-test('forced projection seek is immediate even inside the usual drift correction interval', () => {
+test('forced projection seek waits for a YouTube time sample', () => {
   const calls = [];
-  const context = { isYouTube: true, youtubeReady: true, isPaused: true, isBuffering: false, popupYouTubeCurrentTime: 50,
+  const context = { isYouTube: true, youtubeReady: true, youtubeSampleAt: 0, isPaused: true, isBuffering: false, popupYouTubeCurrentTime: 50,
     lastYouTubeSyncAt: Date.now(), getSynchronizedTargetTime: () => 0,
     sendYouTubeCommand: (...args) => calls.push(args) };
-  component('Popup').methods.syncPlaybackPosition.call(context, true);
-  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [['pauseVideo'], ['seekTo', [0, true]]]);
+  const sync = component('Popup').methods.syncPlaybackPosition;
+  sync.call(context, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [['pauseVideo']]);
+  context.youtubeSampleAt = Date.now();
+  sync.call(context, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.slice(-2))), [['pauseVideo'], ['seekTo', [0, true]]]);
 });
 
 test('YouTube projection waits for a time sample and tolerates loading drift', () => {
@@ -164,9 +168,9 @@ for (const name of ['Index', 'Popup']) {
     definition.methods.handleYouTubeMessage.call(context, ready);
     const expected = name === 'Index'
       ? ['addEventListener', 'addEventListener', 'unloadModule', 'unMute', 'setVolume', 'seekTo', 'playVideo']
-      : ['addEventListener', 'addEventListener', 'unloadModule', 'mute', 'seekTo', 'playVideo'];
+      : ['addEventListener', 'addEventListener', 'unloadModule', 'mute', 'playVideo'];
     assert.deepEqual(messages.filter(message => message.event === 'command').map(message => message.func), expected);
-    assert.deepEqual(messages.find(message => message.func === 'seekTo').args, [0, true]);
+    if (name === 'Index') assert.deepEqual(messages.find(message => message.func === 'seekTo').args, [0, true]);
     assert.deepEqual(messages.find(message => message.func === 'unloadModule').args, ['captions']);
     if (name === 'Index') assert.deepEqual(messages.find(message => message.func === 'setVolume').args, [73]);
     assert.equal(timers.size, 0);
@@ -188,13 +192,34 @@ test('YouTube projection accepts initial player delivery when onReady was missed
       sendYouTubeCommand: (command, args) => commands.push([command, args]),
     };
     context.initializeYouTubePlayer = definition.methods.initializeYouTubePlayer.bind(context);
+    context.syncPlaybackPosition = definition.methods.syncPlaybackPosition.bind(context);
     const message = { origin: 'https://www.youtube.com', source: frame, data: { event, info: { currentTime: 12 } } };
     definition.methods.handleYouTubeMessage.call(context, message);
     definition.methods.handleYouTubeMessage.call(context, message);
     assert.equal(context.youtubeReady, true);
-    assert.equal(commands.filter(([command]) => command === 'playVideo').length, 1);
+    assert.equal(commands.filter(([command]) => command === 'playVideo').length, event === 'infoDelivery' ? 2 : 1);
     assert.equal(commands.filter(([command]) => command === 'mute').length, 1);
+    assert.equal(commands.filter(([command]) => command === 'seekTo').length, event === 'infoDelivery' ? 1 : 0);
   }
+});
+
+test('YouTube projection waits for its first time sample before seeking', () => {
+  const definition = component('Popup');
+  const frame = {};
+  const commands = [];
+  const context = {
+    ...definition.data(), isYouTube: true, isPaused: false, isBuffering: false,
+    $refs: { popupYouTube: { contentWindow: frame } },
+    getSynchronizedTargetTime: () => 12,
+    sendYouTubeCommand: (command, args) => commands.push([command, args]),
+  };
+  context.initializeYouTubePlayer = definition.methods.initializeYouTubePlayer.bind(context);
+  context.syncPlaybackPosition = definition.methods.syncPlaybackPosition.bind(context);
+  const handle = definition.methods.handleYouTubeMessage;
+  handle.call(context, { origin: 'https://www.youtube.com', source: frame, data: { event: 'onReady' } });
+  assert.equal(commands.some(([command]) => command === 'seekTo'), false);
+  handle.call(context, { origin: 'https://www.youtube.com', source: frame, data: { event: 'infoDelivery', info: { currentTime: 0 } } });
+  assert.deepEqual(JSON.parse(JSON.stringify(commands.filter(([command]) => command === 'seekTo'))), [['seekTo', [12, true]]]);
 });
 
 test('projection cannot start or seek before its YouTube player is ready', () => {

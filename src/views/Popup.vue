@@ -3,8 +3,12 @@
     <div
       ref="projectionContent"
       class="projection-content w-100 h-100"
+      :class="{ 'projection-content--idle': isWallpaperVisible }"
     >
-      <component :is="loadModuleComponent()" v-if="module" />
+      <div v-if="isWallpaperVisible" class="projection-wallpaper">
+        <img v-if="wallpaperImage" :src="wallpaperImage" alt="Papel de parede da projeção" />
+      </div>
+      <component :is="loadModuleComponent()" v-else-if="module" />
     </div>
     <div v-if="projectionOverride === 'blackout'" class="projection-override projection-blackout" />
     <div v-else-if="projectionOverride === 'logo'" class="projection-override projection-logo">
@@ -37,7 +41,20 @@ export default {
         const source = this.$appdata.get("return_monitor_module");
         return ["bible", "external_media", "presentation"].includes(source) ? source : routeModule;
       }
-      return this.$appdata.get("popup_module") || routeModule;
+      const activeModule = this.$appdata.get("popup_module");
+      if (activeModule) return activeModule;
+      const popups = this.$appdata.get("popups") || [];
+      const ownWindow = popups.find(popup => popup && !popup.closed && popup.nativeWindow === window);
+      const isProjectionWindow = routeModule !== "wallpaper" && routeModule !== "return_monitor"
+        && this.$route.query.webOutput !== "1"
+        && (!ownWindow || (ownWindow.popupRole || "projection") === "projection");
+      const wallpapers = this.$userdata.get("modules.config.projection_wallpapers") || [];
+      const activeWallpaperId = this.$userdata.get("modules.config.projection_wallpaper_active");
+      const hasWallpaper = wallpapers.some(item => item.id === activeWallpaperId && item.path);
+      if (isProjectionWindow && this.$userdata.get("modules.config.projection_wallpaper_enabled") === true && hasWallpaper) {
+        return "wallpaper";
+      }
+      return routeModule;
     },
     projectionTransition() {
       if (this.module === "clock") return { active: false, durationMs: 0 };
@@ -46,6 +63,29 @@ export default {
     projectionOverride() {
       if (this.module === "clock") return "none";
       return this.$appdata.get("projection_override") || "none";
+    },
+    isProjectionWindow() {
+      return this.$route.query.module !== "return_monitor"
+        && this.$route.query.module !== "clock"
+        && this.$route.query.module !== "pulpit_message"
+        && this.$route.query.module !== "wallpaper"
+        && this.$route.query.webOutput !== "1";
+    },
+    isWallpaperVisible() {
+      const popups = this.$appdata.get("popups") || [];
+      const ownWindow = popups.find(popup => popup && !popup.closed && popup.nativeWindow === window);
+      return this.canShowWallpaper
+        && (!this.module || this.module === "wallpaper")
+        && (!ownWindow || (ownWindow.popupRole || "projection") === "projection");
+    },
+    canShowWallpaper() {
+      return this.isProjectionWindow && this.$userdata.get("modules.config.projection_wallpaper_enabled") === true
+        && !!this.wallpaperImage;
+    },
+    wallpaperImage() {
+      const entries = this.$userdata.get("modules.config.projection_wallpapers") || [];
+      const selected = entries.find(item => item.id === this.$userdata.get("modules.config.projection_wallpaper_active"));
+      return selected?.path ? this.$localFile.toLocalAppUrl(selected.path) : "";
     },
   },
   watch: {
@@ -113,7 +153,7 @@ export default {
 
       event.preventDefault();
       window.opener?.postMessage({ action: "close-projections" }, "*");
-      window.close();
+      if (!this.isWallpaperVisible && !this.canShowWallpaper) window.close();
     },
     loadModuleComponent() {
       if (moduleComponents.has(this.module)) {
@@ -161,6 +201,17 @@ export default {
 
 .projection-content {
   opacity: 1;
+}
+
+.projection-wallpaper,
+.projection-wallpaper img {
+  width: 100%;
+  height: 100%;
+}
+
+.projection-wallpaper img {
+  display: block;
+  object-fit: cover;
 }
 
 .projection-logo {
